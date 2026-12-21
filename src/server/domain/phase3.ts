@@ -20,8 +20,6 @@ import {
   API_USER_LIMIT_PER_MINUTE,
   CLIENT_LINK_MS,
   COMPETITOR_REFRESH_MS,
-  DEMO_BILLING_WEBHOOK_SECRET,
-  DEMO_SNS_WEBHOOK_SECRET,
   SAVED_REPLY_LIMIT,
   applyLocalization,
   approvalAfterEdit,
@@ -64,12 +62,9 @@ function iso(date = new Date()): string {
   return date.toISOString();
 }
 
-function billingSecret(): string {
-  return process.env.BILLING_WEBHOOK_SECRET || DEMO_BILLING_WEBHOOK_SECRET;
-}
-
-function snsSecret(): string {
-  return process.env.SNS_WEBHOOK_SECRET || DEMO_SNS_WEBHOOK_SECRET;
+function configuredSecret(name: "BILLING_WEBHOOK_SECRET" | "SNS_WEBHOOK_SECRET"): string | null {
+  const value = process.env[name]?.trim() ?? "";
+  return value.length > 0 ? value : null;
 }
 
 export function planSnapshot(data: AppData, organizationId: string, now = new Date()) {
@@ -323,7 +318,8 @@ export function applyRenewal(data: AppData, organizationId: string, now = new Da
 }
 
 export async function handleBillingWebhook(repo: Repository, rawBody: string, signature: string | null, now = new Date()) {
-  if (!verifyWebhookSignature(billingSecret(), rawBody, signature)) {
+  const billingKey = configuredSecret("BILLING_WEBHOOK_SECRET");
+  if (!billingKey || !verifyWebhookSignature(billingKey, rawBody, signature)) {
     throw new ApiError(401, "INVALID_SIGNATURE", "결제 웹훅 서명이 올바르지 않습니다.");
   }
   const event = JSON.parse(rawBody) as {
@@ -371,7 +367,8 @@ export async function handleBillingWebhook(repo: Repository, rawBody: string, si
 }
 
 export async function handleSnsWebhook(repo: Repository, rawBody: string, signature: string | null, now = new Date()) {
-  if (!verifyWebhookSignature(snsSecret(), rawBody, signature)) {
+  const snsKey = configuredSecret("SNS_WEBHOOK_SECRET");
+  if (!snsKey || !verifyWebhookSignature(snsKey, rawBody, signature)) {
     throw new ApiError(401, "INVALID_SIGNATURE", "SNS 웹훅 서명이 올바르지 않습니다.");
   }
   const event = JSON.parse(rawBody) as { id?: string; provider?: string };

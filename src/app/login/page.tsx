@@ -90,8 +90,8 @@ function LoginForm() {
         {error ? <p className="text-sm text-[#9f2d20]">{error}</p> : null}
         <Button type="submit" disabled={pending} className="w-full">{mode === "signup" ? "이메일로 가입" : "이메일로 로그인"}</Button>
         <div className="grid grid-cols-2 gap-2">
-          <Button type="button" variant="secondary" disabled={pending || !email} onClick={() => submit("google")}>Google</Button>
-          <Button type="button" variant="secondary" disabled={pending || !email} onClick={() => submit("apple")}>Apple</Button>
+          <Button type="button" variant="secondary" disabled={pending || !email || password.length < 8} onClick={() => submit("google")}>Google</Button>
+          <Button type="button" variant="secondary" disabled={pending || !email || password.length < 8} onClick={() => submit("apple")}>Apple</Button>
         </div>
         {demo ? <p className="text-xs text-[#6d675e]">데모의 Google·Apple은 입력한 이메일을 해당 로그인 방식으로 연결합니다. 비밀번호는 해시만 저장됩니다.</p> : null}
       </form>
