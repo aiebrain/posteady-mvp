@@ -1,5 +1,4 @@
 import { sql } from "@/lib/db";
-import { exportDevTokenKey, rememberDevTokenKey } from "@/server/crypto/tokens";
 import { MemoryRepository } from "@/server/repository/memory";
 import { emptyData, type AppData } from "@/server/repository/types";
 
@@ -26,8 +25,6 @@ export function mergeDocument(raw: unknown): AppData {
 
 export async function loadDocument(): Promise<AppData> {
   const rows = await sql<{ data: unknown }>("select data from app_document where id = $1", [DOC_ID]);
-  const secrets = await sql<{ value: string }>("select value from app_secret where id = $1", ["token_key"]);
-  if (secrets[0]?.value) rememberDevTokenKey(secrets[0].value);
   return mergeDocument(rows[0]?.data);
 }
 
@@ -37,14 +34,9 @@ export async function saveDocument(data: AppData): Promise<void> {
      on conflict (id) do update set data = excluded.data, updated_at = now()`,
     [DOC_ID, JSON.stringify(data)],
   );
-  const key = exportDevTokenKey();
-  if (key) {
-    await sql(
-      `insert into app_secret (id, value) values ('token_key', $1)
-       on conflict (id) do update set value = excluded.value, updated_at = now()`,
-      [key],
-    );
-  }
+  // Drop any encryption key written by older builds. The key lives in
+  // TOKEN_ENCRYPTION_KEY or in process memory, never in this table.
+  await sql("delete from app_secret where id = $1", ["token_key"]);
 }
 
 /** Demo workspace stored in Postgres, or in local PGlite when DATABASE_URL is unset. */

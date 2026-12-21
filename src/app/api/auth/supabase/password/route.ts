@@ -1,6 +1,6 @@
 import { NextRequest } from "next/server";
 import { ApiError } from "@/lib/errors";
-import { ensureExternalUser } from "@/server/domain/auth";
+import { assertSignupPermitted, ensureExternalUser } from "@/server/domain/auth";
 import { jsonError, readJson, withSession } from "@/server/http";
 import { getRepository } from "@/server/repository";
 import { getSupabaseServer } from "@/lib/supabase/server";
@@ -9,8 +9,11 @@ export async function POST(req: NextRequest) {
   try {
     const supabase = await getSupabaseServer();
     if (!supabase) throw new ApiError(501, "DEMO_MODE", "Supabase가 설정되지 않아 데모 로그인을 사용합니다.");
-    const body = await readJson<{ email?: string; password?: string; mode?: "login" | "signup"; name?: string }>(req);
+    const body = await readJson<{ email?: string; password?: string; mode?: "login" | "signup"; name?: string; signupCode?: string }>(req);
     if (!body.email || !body.password) throw new ApiError(422, "VALIDATION_ERROR", "이메일과 비밀번호가 필요합니다.");
+    if (body.mode === "signup") {
+      await assertSignupPermitted(getRepository(), { email: body.email, signupCode: body.signupCode, emailVerified: false });
+    }
     const auth = body.mode === "signup"
       ? await supabase.auth.signUp({ email: body.email, password: body.password, options: { data: { full_name: body.name } } })
       : await supabase.auth.signInWithPassword({ email: body.email, password: body.password });
@@ -25,6 +28,7 @@ export async function POST(req: NextRequest) {
       email: auth.data.user.email,
       name: body.name,
       provider: "email",
+      signupCode: body.signupCode,
     });
     return withSession(
       { created: result.created, needsOnboarding: result.needsOnboarding, user: result.user, workspace: result.workspace },

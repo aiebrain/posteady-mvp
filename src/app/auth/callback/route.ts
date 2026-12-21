@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
+import { isApiError } from "@/lib/errors";
 import { getEnv } from "@/lib/env";
 import { ensureExternalUser } from "@/server/domain/auth";
 import { getRepository } from "@/server/repository";
@@ -18,12 +19,20 @@ export async function GET(req: NextRequest) {
   const email = user.email;
   if (!email) return NextResponse.redirect(`${appUrl}/login?error=oauth`);
   const provider = user.app_metadata?.provider === "apple" ? "apple" : "google";
-  const result = await ensureExternalUser(getRepository(), {
-    supabaseUserId: user.id,
-    email,
-    name: typeof user.user_metadata?.full_name === "string" ? user.user_metadata.full_name : undefined,
-    provider,
-  });
+  let result;
+  try {
+    result = await ensureExternalUser(getRepository(), {
+      supabaseUserId: user.id,
+      email,
+      name: typeof user.user_metadata?.full_name === "string" ? user.user_metadata.full_name : undefined,
+      provider,
+    });
+  } catch (error) {
+    if (isApiError(error) && (error.status === 403 || error.status === 401)) {
+      return NextResponse.redirect(`${appUrl}/login?error=signup`);
+    }
+    throw error;
+  }
   const response = NextResponse.redirect(`${appUrl}${result.needsOnboarding ? "/onboarding" : "/dashboard"}`);
   response.cookies.set("posteady_session", result.sessionId, { httpOnly: true, sameSite: "lax", path: "/", maxAge: 60 * 60 * 24 * 30 });
   response.cookies.set("posteady_ws", result.workspace.id, { httpOnly: true, sameSite: "lax", path: "/", maxAge: 60 * 60 * 24 * 30 });

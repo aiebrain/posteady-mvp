@@ -1,7 +1,9 @@
 import { ApiError } from "@/lib/errors";
 import { uid } from "@/lib/ids";
+import { sha256 } from "@/lib/phase3/rules";
+import { isOpenSignupEnabled, signupPermitted } from "@/lib/signup-policy";
 import type { Repository } from "@/server/repository";
-import type { AppData, AuthProvider, OrganizationRecord, SessionRecord, UsagePurpose, UserRecord, WorkspaceRecord } from "@/server/repository/types";
+import type { AppData, AuthProvider, OrganizationRecord, SessionRecord, UsagePurpose, UserRecord, WorkspaceInviteRecord, WorkspaceRecord } from "@/server/repository/types";
 import { hashPassword, verifyPassword } from "@/server/domain/passwords";
 
 const SESSION_MS = 1000 * 60 * 60 * 24 * 30;
@@ -112,19 +114,114 @@ function assertAuthProvider(value: string): AuthProvider {
   return value as AuthProvider;
 }
 
+const SIGNUP_DENIED = "허용되지 않은 이메일로는 가입할 수 없습니다. 초대 토큰, 가입 코드, 또는 허용된 이메일이 필요합니다.";
+
+function normalizeEmail(email: string): string {
+  return email.trim().toLowerCase();
+}
+
+function assertEmailShape(email: string): void {
+  if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+    throw new ApiError(422, "VALIDATION_ERROR", "이메일 형식이 올바르지 않습니다.");
+  }
+}
+
+function inviteStillOpen(invite: WorkspaceInviteRecord, now: Date): boolean {
+  return !invite.acceptedAt && !invite.revokedAt && new Date(invite.expiresAt).getTime() > now.getTime();
+}
+
+function pendingInvitesFor(data: AppData, email: string, now: Date): WorkspaceInviteRecord[] {
+  return data.workspaceInvites.filter((invite) => invite.email === email && inviteStillOpen(invite, now));
+}
+
+function inviteForToken(data: AppData, token: string | undefined, now: Date): WorkspaceInviteRecord | undefined {
+  if (!token?.trim()) return undefined;
+  const tokenHash = sha256(token.trim());
+  return data.workspaceInvites.find((invite) => invite.tokenHash === tokenHash && inviteStillOpen(invite, now));
+}
+
+function denySignup(): never {
+  throw new ApiError(403, "SIGNUP_RESTRICTED", SIGNUP_DENIED);
+}
+
+function registrationFacts(data: AppData, email: string, signupCode: string | undefined, now: Date) {
+  const pending = pendingInvitesFor(data, email, now);
+  const tokenInvite = inviteForToken(data, signupCode, now);
+  return {
+    pending,
+    tokenInvite: tokenInvite && tokenInvite.email === email ? tokenInvite : undefined,
+    inviteTokenMatches: Boolean(tokenInvite && tokenInvite.email === email),
+    pendingInviteForEmail: pending.length > 0,
+  };
+}
+
+function attachInvite(data: AppData, user: UserRecord, invite: WorkspaceInviteRecord, now: Date) {
+  if (user.email !== invite.email) denySignup();
+  const workspace = data.workspaces.find((item) => item.id === invite.workspaceId && !item.deletedAt);
+  if (!workspace) throw new ApiError(404, "NOT_FOUND", "초대한 워크스페이스를 찾을 수 없습니다.");
+  if (!data.organizationMembers.some((item) => item.userId === user.id)) {
+    data.organizationMembers.push({ organizationId: workspace.organizationId, userId: user.id, orgRole: "member" });
+  }
+  if (!data.workspaceMembers.some((item) => item.workspaceId === workspace.id && item.userId === user.id)) {
+    data.workspaceMembers.push({
+      workspaceId: workspace.id,
+      userId: user.id,
+      role: invite.role,
+      permissions: invite.permissions,
+    });
+  }
+  invite.acceptedAt = iso(now);
+}
+
+function assertRegistration(
+  data: AppData,
+  input: { email: string; signupCode?: string; emailVerified: boolean },
+  now: Date,
+) {
+  const facts = registrationFacts(data, input.email, input.signupCode, now);
+  if (
+    !signupPermitted({
+      email: input.email,
+      signupCode: input.signupCode,
+      emailVerified: input.emailVerified,
+      inviteTokenMatches: facts.inviteTokenMatches,
+      pendingInviteForEmail: facts.pendingInviteForEmail,
+    })
+  ) {
+    denySignup();
+  }
+  return facts;
+}
+
+/** Read-only gate used before an external auth provider creates a user. */
+export async function assertSignupPermitted(
+  repo: Repository,
+  input: { email: string; signupCode?: string; emailVerified?: boolean },
+) {
+  const email = normalizeEmail(input.email);
+  assertEmailShape(email);
+  return repo.transaction((data) => {
+    assertRegistration(data, { email, signupCode: input.signupCode, emailVerified: input.emailVerified === true }, new Date());
+    return { email };
+  });
+}
+
 export async function loginOrSignup(
   repo: Repository,
-  input: { provider: AuthProvider; email: string; password?: string; name?: string },
+  input: { provider: AuthProvider; email: string; password?: string; name?: string; signupCode?: string },
 ) {
   return repo.transaction((data) => {
+    const now = new Date();
     const provider = assertAuthProvider(input.provider);
-    const email = input.email.trim().toLowerCase();
-    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
-      throw new ApiError(422, "VALIDATION_ERROR", "이메일 형식이 올바르지 않습니다.");
-    }
+    const email = normalizeEmail(input.email);
+    assertEmailShape(email);
     let user = data.users.find((item) => item.email === email);
     let created = false;
     if (!user) {
+      const facts = assertRegistration(data, { email, signupCode: input.signupCode, emailVerified: false }, now);
+      if (!isOpenSignupEnabled() && facts.pendingInviteForEmail && !facts.tokenInvite) {
+        throw new ApiError(403, "SIGNUP_RESTRICTED", "이 이메일에는 초대가 있습니다. 초대 토큰으로 가입해 주세요.");
+      }
       if (!input.password || input.password.length < 8) {
         throw new ApiError(422, "VALIDATION_ERROR", "비밀번호는 8자 이상이어야 합니다.");
       }
@@ -135,10 +232,11 @@ export async function loginOrSignup(
         providers: [provider],
         passwordHash: hashPassword(input.password),
         supabaseUserId: null,
-        createdAt: iso(),
+        createdAt: iso(now),
       };
       data.users.push(user);
-      createTenant(data, user);
+      if (facts.tokenInvite) attachInvite(data, user, facts.tokenInvite, now);
+      else createTenant(data, user);
       created = true;
     } else if (!user.passwordHash || !input.password || !verifyPassword(input.password, user.passwordHash)) {
       throw new ApiError(401, "UNAUTHENTICATED", "이메일 또는 비밀번호가 올바르지 않습니다.");
@@ -163,22 +261,25 @@ export async function loginOrSignup(
 
 export async function ensureExternalUser(
   repo: Repository,
-  input: { supabaseUserId: string; email: string; name?: string; provider: AuthProvider },
+  input: { supabaseUserId: string; email: string; name?: string; provider: AuthProvider; signupCode?: string },
 ) {
   return loginWithLinkedIdentity(repo, input);
 }
 
 function loginWithLinkedIdentity(
   repo: Repository,
-  input: { supabaseUserId: string; email: string; name?: string; provider: AuthProvider },
+  input: { supabaseUserId: string; email: string; name?: string; provider: AuthProvider; signupCode?: string },
 ) {
   return repo.transaction((data) => {
-    const email = input.email.trim().toLowerCase();
+    const now = new Date();
+    const email = normalizeEmail(input.email);
+    assertEmailShape(email);
     let user =
       data.users.find((item) => item.supabaseUserId === input.supabaseUserId) ??
       data.users.find((item) => item.email === email);
     let created = false;
     if (!user) {
+      const facts = assertRegistration(data, { email, signupCode: input.signupCode, emailVerified: true }, now);
       user = {
         id: uid(),
         email,
@@ -186,10 +287,12 @@ function loginWithLinkedIdentity(
         providers: [input.provider],
         passwordHash: null,
         supabaseUserId: input.supabaseUserId,
-        createdAt: iso(),
+        createdAt: iso(now),
       };
       data.users.push(user);
-      createTenant(data, user);
+      const invite = facts.tokenInvite ?? facts.pending[0];
+      if (invite) attachInvite(data, user, invite, now);
+      else createTenant(data, user);
       created = true;
     } else {
       user.supabaseUserId = input.supabaseUserId;
