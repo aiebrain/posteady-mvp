@@ -24,8 +24,13 @@ export class FileRepository extends MemoryRepository {
 function readOrEmpty(filePath: string): AppData {
   if (!existsSync(filePath)) return emptyData();
   try {
-    const parsed = JSON.parse(readFileSync(filePath, "utf8")) as AppData;
-    return { ...emptyData(), ...parsed };
+    const parsed = JSON.parse(readFileSync(filePath, "utf8")) as Partial<AppData>;
+    const base = emptyData();
+    const merged = { ...base, ...parsed } as AppData;
+    (Object.keys(base) as (keyof AppData)[]).forEach((key) => {
+      if (merged[key] == null) merged[key] = base[key] as never;
+    });
+    return merged;
   } catch {
     return emptyData();
   }

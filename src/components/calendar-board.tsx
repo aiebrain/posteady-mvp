@@ -17,6 +17,7 @@ interface PostItem {
   publishedAt: string | null;
   failureMessage: string | null;
   isTemplate: boolean;
+  canResumeThread?: boolean;
 }
 
 interface Account {
@@ -153,6 +154,14 @@ export function CalendarBoard({ posts, accounts, timezone }: { posts: PostItem[]
                 <Badge tone={post.status === "needs_check" ? "warn" : "bad"}>{STATUS_LABEL[post.status]}</Badge>
                 <p className="mt-1">{post.failureMessage || "이유를 확인하지 못했습니다."}</p>
               </div>
+              {post.canResumeThread ? (
+                <Button type="button" variant="secondary" onClick={async () => {
+                  const response = await fetch(`/api/v1/posts/${post.id}/continue-thread`, { method: "POST" });
+                  const body = await response.json();
+                  if (!response.ok) setError(body.error?.message || "이어서 올리지 못했습니다.");
+                  router.refresh();
+                }}>이어서 올리기</Button>
+              ) : null}
               <Button type="button" variant="secondary" onClick={() => {
                 const soon = new Date(Date.now() + 10 * 60 * 1000);
                 const key = dateKeyInTimeZone(soon.toISOString(), timezone);

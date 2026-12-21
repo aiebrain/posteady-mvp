@@ -30,6 +30,9 @@ export async function POST(req: NextRequest) {
       overrides?: Record<string, PostOverride>;
       publish?: { mode?: "draft" | "schedule" | "now"; scheduledAt?: string; timezone?: string };
       asTemplate?: boolean;
+      threadSegments?: string[];
+      via?: "composer" | "api";
+      postType?: string;
     }>(req);
     const result = await createPosts(getRepository(), ctx.user.id, {
       workspaceId: body.workspaceId ?? ctx.workspace.id,
@@ -42,6 +45,9 @@ export async function POST(req: NextRequest) {
         timezone: body.publish?.timezone,
       },
       asTemplate: body.asTemplate,
+      threadSegments: body.threadSegments,
+      via: body.via,
+      postType: body.postType,
     });
     return json(result, result.accepted ? 202 : 200);
   } catch (error) {

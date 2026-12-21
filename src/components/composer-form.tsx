@@ -44,6 +44,10 @@ export function ComposerForm({
   const [commonText, setCommonText] = useState("");
   const [commonMedia, setCommonMedia] = useState<string[]>([]);
   const [overrides, setOverrides] = useState<Record<string, { text?: string; title?: string; topicTag?: string }>>({});
+  const [threadText, setThreadText] = useState("");
+  const [firstComment, setFirstComment] = useState("");
+  const [shareToStory, setShareToStory] = useState(false);
+  const [documentPost, setDocumentPost] = useState(false);
   const [when, setWhen] = useState("");
   const [message, setMessage] = useState("");
   const [error, setError] = useState("");
@@ -110,10 +114,17 @@ export function ComposerForm({
           accountIds: selected,
           common: { text: commonText, mediaIds: commonMedia },
           overrides: Object.fromEntries(
-            selectedAccounts
-              .filter((account) => overrides[account.id])
-              .map((account) => [account.id, { text: overrides[account.id]?.text, title: overrides[account.id]?.title, topicTag: overrides[account.id]?.topicTag, mediaIds: commonMedia }]),
+            selectedAccounts.map((account) => [account.id, {
+              text: overrides[account.id]?.text,
+              title: overrides[account.id]?.title,
+              topicTag: overrides[account.id]?.topicTag,
+              mediaIds: commonMedia,
+              firstComment: firstComment || undefined,
+              shareToStory: shareToStory || undefined,
+              postType: documentPost && account.platform === "linkedin" ? "document" : shareToStory && account.platform === "instagram" ? "story" : undefined,
+            }]),
           ),
+          threadSegments: threadText.split(/\n\s*\n/).map((item) => item.trim()).filter(Boolean),
           publish: { mode: asTemplate ? "draft" : mode, scheduledAt, timezone },
           asTemplate,
         }),
@@ -240,6 +251,16 @@ export function ComposerForm({
           </ul>
         ) : null}
         {xCost > 0 ? <p className="text-sm">X 발행 크레딧 {xCost} (예약·게시 시 차감, 실패·취소 시 환불)</p> : null}
+        <TextArea aria-label="타래 이어쓰기" placeholder="타래로 이을 글을 빈 줄로 구분하세요. Threads·X에서 작성기 기준 본문 포함 15개까지." value={threadText} onChange={(event) => setThreadText(event.target.value)} />
+        <TextInput aria-label="첫 댓글" placeholder="첫 댓글 (LinkedIn, Instagram, YouTube, TikTok, Facebook)" value={firstComment} onChange={(event) => setFirstComment(event.target.value)} />
+        <label className="flex items-center gap-2 text-sm">
+          <input type="checkbox" checked={shareToStory} onChange={(event) => setShareToStory(event.target.checked)} />
+          Instagram 스토리로도 올리기 / Threads 스토리 공유
+        </label>
+        <label className="flex items-center gap-2 text-sm">
+          <input type="checkbox" checked={documentPost} onChange={(event) => setDocumentPost(event.target.checked)} />
+          LinkedIn 문서 게시 (PDF 필요)
+        </label>
         <div className="flex flex-wrap items-center gap-2">
           <input className="field max-w-xs" type="datetime-local" step={300} value={when} onChange={(event) => setWhen(event.target.value)} aria-label="예약 시각" />
           <span className="text-xs text-[#6d675e]">{timezone}</span>

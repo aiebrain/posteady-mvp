@@ -25,10 +25,10 @@ export async function getDashboard(repo: Repository, userId: string, workspaceId
       })
       .sort((a, b) => (a.scheduledAt ?? "").localeCompare(b.scheduledAt ?? ""))
       .slice(0, 5)
-      .map(toPublicPost);
+      .map((post) => toPublicPost(post));
     const needsAttention = posts
       .filter((post) => post.status === "failed" || post.status === "needs_check")
-      .map(toPublicPost);
+      .map((post) => toPublicPost(post));
     const reconnect = accounts.filter((account) => account.status === "reconnect_required");
     return {
       workspace: { id: workspace.id, name: workspace.name, timezone: workspace.timezone, language: workspace.language },
