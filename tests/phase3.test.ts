@@ -1,7 +1,7 @@
-import { createHmac } from "crypto";
-import { afterEach, describe, expect, it } from "vitest";
+import { createHmac, randomBytes } from "crypto";
+import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
 import { ApiError } from "@/lib/errors";
-import { DEMO_BILLING_WEBHOOK_SECRET, previousWindow, compareTotals, sha256 } from "@/lib/phase3/rules";
+import { previousWindow, compareTotals, sha256 } from "@/lib/phase3/rules";
 import { completeConnection, startConnect } from "@/server/domain/accounts";
 import { createCarousel, exportCarousel } from "@/server/domain/phase2-ops";
 import { generateExtendedDraft } from "@/server/domain/phase2-content";
@@ -55,11 +55,23 @@ import { setRepositoryForTests } from "@/server/repository";
 import type { Platform } from "@/lib/platforms";
 import { setupUser } from "./helpers";
 
+const billingWebhookSecret = randomBytes(32).toString("base64url");
+
+beforeAll(() => {
+  process.env.BILLING_WEBHOOK_SECRET = billingWebhookSecret;
+  process.env.SNS_WEBHOOK_SECRET = randomBytes(32).toString("base64url");
+});
+
 afterEach(() => {
   setRepositoryForTests(null);
 });
 
-function sign(body: string, secret = DEMO_BILLING_WEBHOOK_SECRET) {
+afterAll(() => {
+  delete process.env.BILLING_WEBHOOK_SECRET;
+  delete process.env.SNS_WEBHOOK_SECRET;
+});
+
+function sign(body: string, secret = billingWebhookSecret) {
   return createHmac("sha256", secret).update(body).digest("hex");
 }
 

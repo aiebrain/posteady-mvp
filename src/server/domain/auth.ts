@@ -103,11 +103,21 @@ function activeWorkspace(data: AppData, userId: string): WorkspaceRecord {
   return workspace;
 }
 
+const AUTH_PROVIDERS: readonly AuthProvider[] = ["email", "google", "apple"];
+
+function assertAuthProvider(value: string): AuthProvider {
+  if (!AUTH_PROVIDERS.includes(value as AuthProvider)) {
+    throw new ApiError(422, "VALIDATION_ERROR", "지원하지 않는 로그인 방식입니다.");
+  }
+  return value as AuthProvider;
+}
+
 export async function loginOrSignup(
   repo: Repository,
   input: { provider: AuthProvider; email: string; password?: string; name?: string },
 ) {
   return repo.transaction((data) => {
+    const provider = assertAuthProvider(input.provider);
     const email = input.email.trim().toLowerCase();
     if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
       throw new ApiError(422, "VALIDATION_ERROR", "이메일 형식이 올바르지 않습니다.");
@@ -115,27 +125,25 @@ export async function loginOrSignup(
     let user = data.users.find((item) => item.email === email);
     let created = false;
     if (!user) {
-      if (input.provider === "email" && (!input.password || input.password.length < 8)) {
+      if (!input.password || input.password.length < 8) {
         throw new ApiError(422, "VALIDATION_ERROR", "비밀번호는 8자 이상이어야 합니다.");
       }
       user = {
         id: uid(),
         email,
         name: input.name?.trim() || email.split("@")[0] || "사용자",
-        providers: [input.provider],
-        passwordHash: input.provider === "email" && input.password ? hashPassword(input.password) : null,
+        providers: [provider],
+        passwordHash: hashPassword(input.password),
         supabaseUserId: null,
         createdAt: iso(),
       };
       data.users.push(user);
       createTenant(data, user);
       created = true;
-    } else if (input.provider === "email") {
-      if (!user.passwordHash || !input.password || !verifyPassword(input.password, user.passwordHash)) {
-        throw new ApiError(401, "UNAUTHENTICATED", "이메일 또는 비밀번호가 올바르지 않습니다.");
-      }
-    } else if (!user.providers.includes(input.provider)) {
-      user.providers.push(input.provider);
+    } else if (!user.passwordHash || !input.password || !verifyPassword(input.password, user.passwordHash)) {
+      throw new ApiError(401, "UNAUTHENTICATED", "이메일 또는 비밀번호가 올바르지 않습니다.");
+    } else if (!user.providers.includes(provider)) {
+      user.providers.push(provider);
     }
 
     const session = issueSession(data, user.id);

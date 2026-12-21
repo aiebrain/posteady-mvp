@@ -48,9 +48,15 @@ describe("core API and tenant rules", () => {
     const again = await login(authed("http://localhost:3000/api/auth/login", "", {
       provider: "google",
       email: "new@example.com",
+      password: "password1",
       name: "신규",
     }, "POST"));
     expect(again.status).toBe(200);
+    const takeover = await login(authed("http://localhost:3000/api/auth/login", "", {
+      provider: "google",
+      email: "new@example.com",
+    }, "POST"));
+    expect(takeover.status).toBe(401);
     expect(repo.data.organizations).toHaveLength(1);
     expect(repo.data.users[0]?.providers).toEqual(["email", "google"]);
   });

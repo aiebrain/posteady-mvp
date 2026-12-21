@@ -214,6 +214,3 @@ export function failureRate(published: number, failed: number): number {
   if (total === 0) return 0;
   return failed / total;
 }
-
-export const DEMO_BILLING_WEBHOOK_SECRET = "posteady-demo-billing-webhook";
-export const DEMO_SNS_WEBHOOK_SECRET = "posteady-demo-sns-webhook";
