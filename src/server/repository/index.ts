@@ -1,6 +1,4 @@
-import path from "path";
-import { dataDir } from "@/server/data-dir";
-import { FileRepository } from "@/server/repository/file";
+import { DbRepository } from "@/server/repository/db";
 import { MemoryRepository } from "@/server/repository/memory";
 
 export type Repository = MemoryRepository;
@@ -10,8 +8,7 @@ const globalStore = globalThis as unknown as { __posteadyRepo?: Repository; __po
 export function getRepository(): Repository {
   if (globalStore.__posteadyTestRepo) return globalStore.__posteadyTestRepo;
   if (!globalStore.__posteadyRepo) {
-    const filePath = path.join(dataDir(), "store.json");
-    globalStore.__posteadyRepo = new FileRepository(filePath);
+    globalStore.__posteadyRepo = new DbRepository();
   }
   return globalStore.__posteadyRepo;
 }

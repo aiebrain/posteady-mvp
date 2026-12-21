@@ -4,6 +4,7 @@ out
 dist
 coverage
 .data
+.pglite
 .env
 .env.local
 .env.*.local

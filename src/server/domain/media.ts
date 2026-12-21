@@ -1,7 +1,6 @@
-import { mkdirSync, readFileSync, rmSync, writeFileSync, existsSync } from "fs";
 import path from "path";
 import { ApiError } from "@/lib/errors";
-import { dataDir } from "@/server/data-dir";
+import { deleteBlob, getBlob, putBlob } from "@/server/blobs";
 import { uid } from "@/lib/ids";
 import { UNCONFIRMED_UPLOAD_TTL_MS, UPLOAD_URL_TTL_MS, validateMediaUpload } from "@/lib/media-limits";
 import type { Repository } from "@/server/repository";
@@ -11,10 +10,6 @@ import { assertStorageQuota } from "@/server/domain/phase3";
 
 function iso(date = new Date()): string {
   return date.toISOString();
-}
-
-export function mediaDir(): string {
-  return path.join(dataDir(), "media");
 }
 
 export function expireUnconfirmedUploads(data: AppData, now = new Date()): number {
@@ -110,9 +105,7 @@ export async function writeUpload(repo: Repository, userId: string, assetId: str
     found.updatedAt = iso();
     return found;
   });
-  const full = path.join(mediaDir(), asset.storageKey);
-  mkdirSync(path.dirname(full), { recursive: true });
-  writeFileSync(full, bytes);
+  await putBlob(asset.storageKey, bytes);
   return toPublicMedia(asset);
 }
 
@@ -174,8 +167,7 @@ export async function deleteMedia(repo: Repository, userId: string, assetId: str
     data.mediaAssets = data.mediaAssets.filter((item) => item.id !== assetId);
     return asset.storageKey;
   });
-  const full = path.join(mediaDir(), storageKey);
-  if (existsSync(full)) rmSync(full, { force: true });
+  await deleteBlob(storageKey);
   return { deleted: true };
 }
 
@@ -200,8 +192,6 @@ export async function listFolders(repo: Repository, userId: string, workspaceId:
   });
 }
 
-export function readMediaBytes(storageKey: string): Buffer | null {
-  const full = path.join(mediaDir(), storageKey);
-  if (!existsSync(full)) return null;
-  return readFileSync(full);
+export function readMediaBytes(storageKey: string): Promise<Buffer | null> {
+  return getBlob(storageKey);
 }
