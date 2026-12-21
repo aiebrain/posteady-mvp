@@ -6,7 +6,7 @@ import { PGlite } from "@electric-sql/pglite";
 const root = path.resolve(__dirname, "..");
 
 async function migrate(db: PGlite) {
-  for (const file of ["0001_phase1_schema.sql", "0002_rls.sql", "0003_credit_functions.sql"]) {
+  for (const file of ["0001_phase1_schema.sql", "0002_rls.sql", "0003_credit_functions.sql", "0004_phase2.sql"]) {
     const sql = readFileSync(path.join(root, "supabase/migrations", file), "utf8");
     await db.exec(sql);
   }
@@ -109,5 +109,22 @@ describe("postgres row level security", () => {
     const twice = await db.query<{ refund_credits: number }>(`select public.refund_credits(array[${ids.rows.map((row) => row.id).join(",")}]::bigint[]) as refund_credits`);
     expect(Number(twice.rows[0]?.refund_credits)).toBe(0);
     expect((await db.query<{ sum: string }>("select sum(remaining)::text as sum from credit_grants where organization_id = $1", [orgA])).rows[0]?.sum).toBe("14");
+  });
+
+  it("isolates phase 2 idea sources by workspace", async () => {
+    const db = new PGlite();
+    await migrate(db);
+    await seed(db);
+    await db.exec(`
+      insert into idea_sources (workspace_id, source_type, url, title) values
+        ('${wsA}', 'rss', 'https://a.example/feed', 'A 피드'),
+        ('${wsB}', 'rss', 'https://b.example/feed', 'B 피드');
+    `);
+    const visible = await asUser(db, userA, async () => db.query<{ title: string }>("select title from idea_sources order by title"));
+    expect(visible.rows.map((row) => row.title)).toEqual(["A 피드"]);
+    await expect(asUser(db, userA, async () => db.query(`
+      insert into idea_sources (workspace_id, source_type, url, title)
+      values ('${wsB}', 'rss', 'https://evil.example/feed', '침투')
+    `))).rejects.toThrow();
   });
 });

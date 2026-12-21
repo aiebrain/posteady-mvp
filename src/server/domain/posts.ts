@@ -8,6 +8,8 @@ import type { AppData, PostGroupRecord, PostRecord, SocialAccountRecord } from "
 import { requireMembership, requireWriter, workspaceOrThrow } from "@/server/domain/access";
 import { applyCharge, applyRefund } from "@/server/domain/credits";
 import { drainPublisher } from "@/server/publish/worker";
+import { attachThread } from "@/server/domain/phase2-ops";
+import { FIRST_COMMENT_PLATFORMS, THREAD_PLATFORMS } from "@/lib/phase2/rules";
 
 function iso(date = new Date()): string {
   return date.toISOString();
@@ -20,6 +22,8 @@ export interface PostOverride {
   topicTag?: string;
   postType?: string;
   firstComment?: string;
+  shareToStory?: boolean;
+  visibility?: string;
 }
 
 export interface CreatePostsInput {
@@ -29,6 +33,9 @@ export interface CreatePostsInput {
   overrides?: Record<string, PostOverride>;
   publish: { mode: "draft" | "schedule" | "now"; scheduledAt?: string; timezone?: string };
   asTemplate?: boolean;
+  threadSegments?: string[];
+  via?: "composer" | "api";
+  postType?: string;
 }
 
 function mediaRefs(data: AppData, workspaceId: string, ids: string[]): MediaRef[] {
@@ -39,7 +46,9 @@ function mediaRefs(data: AppData, workspaceId: string, ids: string[]): MediaRef[
   });
 }
 
-export function toPublicPost(post: PostRecord) {
+export function toPublicPost(post: PostRecord, segments: { postId: string; status: string }[] = []) {
+  const mine = segments.filter((segment) => segment.postId === post.id);
+  const canResumeThread = mine.some((segment) => segment.status === "failed") && mine.every((segment) => segment.status !== "unknown" && segment.status !== "needs_check");
   return {
     id: post.id,
     workspaceId: post.workspaceId,
@@ -59,6 +68,8 @@ export function toPublicPost(post: PostRecord) {
     failureMessage: post.failureMessage,
     isTemplate: post.isTemplate,
     platformOptions: post.platformOptions,
+    firstCommentStatus: post.firstCommentStatus ?? null,
+    canResumeThread,
     createdAt: post.createdAt,
     updatedAt: post.updatedAt,
   };
@@ -98,14 +109,32 @@ export async function createPosts(repo: Repository, userId: string, input: Creat
       const override = input.overrides?.[account.id];
       const text = override?.text ?? input.common.text;
       const mediaIds = override?.mediaIds ?? input.common.mediaIds;
-      return validatePlatformContent({
+      const media = mediaRefs(data, input.workspaceId, mediaIds);
+      const postType = override?.postType ?? input.postType;
+      const found = validatePlatformContent({
         platform: account.platform,
         text,
-        media: mediaRefs(data, input.workspaceId, mediaIds),
-        postType: override?.postType,
+        media,
+        postType,
         title: override?.title,
         topicTag: override?.topicTag,
       }).map((issue) => ({ ...issue, accountId: account.id }));
+      const threadBodies = [text, ...(input.threadSegments ?? [])].map((item) => item.trim()).filter(Boolean);
+      if (threadBodies.length > 1 && !THREAD_PLATFORMS.has(account.platform)) {
+        found.push({ code: "thread_platform", message: "타래는 Threads와 X에서만 쓸 수 있습니다.", accountId: account.id });
+      }
+      for (const segment of threadBodies.slice(1)) {
+        found.push(
+          ...validatePlatformContent({ platform: account.platform, text: segment, media: [], postType }).map((issue) => ({
+            ...issue,
+            accountId: account.id,
+          })),
+        );
+      }
+      if (postType === "document" && account.platform === "linkedin" && !media.some((item) => item.mimeType === "application/pdf")) {
+        found.push({ code: "linkedin_document", message: "LinkedIn 문서 게시에는 PDF가 필요합니다.", accountId: account.id });
+      }
+      return found;
     });
     if (issues.length > 0 && input.publish.mode !== "draft") {
       throw new ApiError(422, "VALIDATION_ERROR", issues[0]?.message ?? "플랫폼 한도를 초과했습니다.", { issues });
@@ -136,7 +165,7 @@ export async function createPosts(repo: Repository, userId: string, input: Creat
       scheduledAt,
       now,
     }));
-    return { posts: posts.map(toPublicPost) };
+    return { posts: posts.map((post) => toPublicPost(post, data.postSegments)) };
   });
 
   const creditsCharged = await repo.transaction((data) =>
@@ -150,7 +179,7 @@ export async function createPosts(repo: Repository, userId: string, input: Creat
   }
 
   const posts = await repo.transaction((data) =>
-    data.posts.filter((post) => created.posts.some((item) => item.id === post.id)).map(toPublicPost),
+    data.posts.filter((post) => created.posts.some((item) => item.id === post.id)).map((post) => toPublicPost(post, data.postSegments)),
   );
   const asyncPending = posts.some((post) => post.status === "processing" || post.status === "queued");
   return { posts, creditsCharged, accepted: asyncPending };
@@ -183,10 +212,11 @@ function buildPost(
     authorId: args.userId,
     body: text,
     mediaIds,
-    postType: override?.postType ?? "feed",
+    postType: override?.postType ?? args.input.postType ?? "feed",
     platformOptions: {
       ...(override?.topicTag ? { topicTag: override.topicTag } : {}),
-      ...(override?.firstComment ? { firstComment: override.firstComment } : {}),
+      ...(override?.shareToStory ? { shareToStory: true } : {}),
+      ...(override?.visibility ? { visibility: override.visibility } : {}),
     },
     title: override?.title ?? null,
     firstComment: override?.firstComment ?? null,
@@ -241,7 +271,14 @@ function buildPost(
     });
   }
 
+  if (post.firstComment && FIRST_COMMENT_PLATFORMS.has(args.account.platform)) {
+    post.firstCommentStatus = "planned";
+  }
   data.posts.push(post);
+  const threadBodies = [text, ...(args.input.threadSegments ?? [])].map((item) => item.trim()).filter(Boolean);
+  if (threadBodies.length > 1 && THREAD_PLATFORMS.has(args.account.platform)) {
+    attachThread(data, post, threadBodies, args.input.via ?? "composer");
+  }
   return post;
 }
 
@@ -268,7 +305,7 @@ export async function listPosts(
         return true;
       })
       .sort((a, b) => (a.scheduledAt ?? a.createdAt).localeCompare(b.scheduledAt ?? b.createdAt))
-      .map(toPublicPost);
+      .map((post) => toPublicPost(post, data.postSegments));
   });
 }
 

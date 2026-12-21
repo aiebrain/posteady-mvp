@@ -1,16 +1,22 @@
 "use client";
 
 import clsx from "clsx";
+import { useEffect } from "react";
 import {
   CalendarDays,
+  Clapperboard,
   Coins,
   Fingerprint,
+  GalleryHorizontalEnd,
   ImageIcon,
   LayoutDashboard,
+  Library,
   Link2,
   PenLine,
+  Scale,
   Settings,
   Sparkles,
+  Timer,
 } from "lucide-react";
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
@@ -20,7 +26,13 @@ const NAV = [
   { href: "/dashboard", label: "대시보드", icon: LayoutDashboard },
   { href: "/composer", label: "작성", icon: PenLine },
   { href: "/calendar", label: "캘린더", icon: CalendarDays },
+  { href: "/studio", label: "스튜디오", icon: Sparkles },
+  { href: "/ideas", label: "아이디어", icon: Library },
   { href: "/drafts", label: "초안", icon: Sparkles },
+  { href: "/carousels", label: "카드뉴스", icon: GalleryHorizontalEnd },
+  { href: "/videos", label: "영상", icon: Clapperboard },
+  { href: "/queue", label: "시간표", icon: Timer },
+  { href: "/brand", label: "브랜드 규칙", icon: Scale },
   { href: "/personas", label: "페르소나", icon: Fingerprint },
   { href: "/media", label: "미디어", icon: ImageIcon },
   { href: "/accounts", label: "계정 연결", icon: Link2 },
@@ -31,6 +43,11 @@ const NAV = [
 export function AppShell({ ctx, children }: { ctx: SessionContext; children: React.ReactNode }) {
   const pathname = usePathname();
   const router = useRouter();
+
+  useEffect(() => {
+    if (typeof window === "undefined" || !("serviceWorker" in navigator)) return;
+    void navigator.serviceWorker.register("/sw.js").catch(() => undefined);
+  }, []);
 
   async function switchWorkspace(workspaceId: string) {
     await fetch("/api/v1/workspaces/active", {

@@ -4,6 +4,9 @@ import { transition } from "@/lib/publish-state";
 import type { Repository } from "@/server/repository";
 import type { AppData, PostRecord, PublishJobRecord } from "@/server/repository/types";
 import { applyRefund } from "@/server/domain/credits";
+import { FIRST_COMMENT_PLATFORMS } from "@/lib/phase2/rules";
+import { publishSegments } from "@/server/domain/phase2-ops";
+import { recordPublishNotice } from "@/server/notify/mail";
 import { getPublisher, PlatformPublishError, type PublishResult } from "@/server/publish/adapters";
 
 function iso(date = new Date()): string {
@@ -83,6 +86,11 @@ async function processJob(repo: Repository, jobId: string, workerId: string, now
     if (job.status === "published" || job.status === "failed" || job.status === "unknown" || job.status === "canceled") {
       return null;
     }
+    if (post.status === "unknown" || post.status === "needs_check") {
+      job.status = "unknown";
+      job.updatedAt = iso(now);
+      return null;
+    }
     if (post.status === "published" || post.status === "sent_to_inbox" || post.status === "canceled") {
       job.status = post.status === "sent_to_inbox" ? "sent_to_inbox" : post.status === "canceled" ? "canceled" : "published";
       job.updatedAt = iso(now);
@@ -94,11 +102,25 @@ async function processJob(repo: Repository, jobId: string, workerId: string, now
       return post.id;
     }
 
+    const segments = data.postSegments.filter((segment) => segment.postId === post.id).sort((a, b) => a.position - b.position);
+    if (segments.length > 0) {
+      if (segments.some((segment) => segment.status === "unknown" || segment.status === "needs_check")) {
+        job.status = "unknown";
+        job.updatedAt = iso(now);
+        return null;
+      }
+      await publishSegments(data, post, account, segments, now, job);
+      if (post.firstComment && (post.status as string) === "published" && FIRST_COMMENT_PLATFORMS.has(account.platform)) {
+        post.firstCommentStatus = "posted";
+      }
+      return post.id;
+    }
+
     const publisher = getPublisher(account.platform);
     try {
       if (job.platformContainerId && publisher.poll) {
         const polled = await publisher.poll({ post, account, containerId: job.platformContainerId });
-        applyResult(post, job, polled, now);
+        applyResult(data, post, job, polled, now);
         return post.id;
       }
       if (job.status === "processing" && job.platformContainerId) return null;
@@ -122,13 +144,16 @@ async function processJob(repo: Repository, jobId: string, workerId: string, now
         post.updatedAt = iso(now);
         return post.id;
       }
-      applyResult(post, job, result, now);
+      applyResult(data, post, job, result, now);
+      if (post.firstComment && post.status === "published" && FIRST_COMMENT_PLATFORMS.has(account.platform)) {
+        post.firstCommentStatus = post.firstComment.includes("[[fail-comment]]") ? "failed" : "posted";
+      }
       return post.id;
     } catch (error) {
       const unknown = error instanceof PlatformPublishError && error.code === "UNKNOWN";
       const message = error instanceof Error ? error.message : "발행에 실패했습니다.";
       if (unknown) {
-        markUnknown(post, job, message, now);
+        markUnknown(data, post, job, message, now);
       } else {
         failPost(data, post, job, "PUBLISH_FAILED", message, now);
       }
@@ -137,7 +162,7 @@ async function processJob(repo: Repository, jobId: string, workerId: string, now
   });
 }
 
-function applyResult(post: PostRecord, job: PublishJobRecord, result: PublishResult, now: Date) {
+function applyResult(data: AppData, post: PostRecord, job: PublishJobRecord, result: PublishResult, now: Date) {
   if (result.status === "published") {
     post.status = transition(post.status === "processing" ? "processing" : "processing", "success");
     post.publishedAt = iso(now);
@@ -153,14 +178,14 @@ function applyResult(post: PostRecord, job: PublishJobRecord, result: PublishRes
     post.failureMessage = null;
     job.status = "sent_to_inbox";
   } else if (result.status === "unknown") {
-    markUnknown(post, job, "게시됐는지 확인할 수 없습니다.", now);
+    markUnknown(data, post, job, "게시됐는지 확인할 수 없습니다.", now);
     return;
   }
   job.updatedAt = iso(now);
   post.updatedAt = iso(now);
 }
 
-function markUnknown(post: PostRecord, job: PublishJobRecord, message: string, now: Date) {
+function markUnknown(data: AppData, post: PostRecord, job: PublishJobRecord, message: string, now: Date) {
   if (post.status === "queued") post.status = transition(post.status, "start");
   if (post.status === "processing") post.status = transition(post.status, "unclear");
   if (post.status === "unknown") post.status = transition(post.status, "mark_check");
@@ -170,6 +195,14 @@ function markUnknown(post: PostRecord, job: PublishJobRecord, message: string, n
   job.lastError = { code: "UNKNOWN", message: post.failureMessage };
   job.updatedAt = iso(now);
   post.updatedAt = iso(now);
+  recordPublishNotice(data, {
+    workspaceId: post.workspaceId,
+    authorId: post.authorId,
+    kind: "publish_unknown",
+    subject: "게시됐는지 확인이 필요합니다",
+    body: post.failureMessage ?? "게시 결과를 확인하지 못했습니다.",
+    now,
+  });
 }
 
 function failPost(data: AppData, post: PostRecord, job: PublishJobRecord, code: string, message: string, now: Date) {
@@ -189,6 +222,14 @@ function failPost(data: AppData, post: PostRecord, job: PublishJobRecord, code: 
   if (post.creditLedgerIds.length > 0) {
     applyRefund(data, post.creditLedgerIds, now);
   }
+  recordPublishNotice(data, {
+    workspaceId: post.workspaceId,
+    authorId: post.authorId,
+    kind: "publish_failed",
+    subject: "게시에 실패했습니다",
+    body: message,
+    now,
+  });
 }
 
 export async function drainPublisher(repo: Repository, options: PublishRunOptions = {}, passes = 2) {
