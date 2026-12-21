@@ -1,6 +1,7 @@
 import { mkdirSync, readFileSync, rmSync, writeFileSync, existsSync } from "fs";
 import path from "path";
 import { ApiError } from "@/lib/errors";
+import { dataDir } from "@/server/data-dir";
 import { uid } from "@/lib/ids";
 import { UNCONFIRMED_UPLOAD_TTL_MS, UPLOAD_URL_TTL_MS, validateMediaUpload } from "@/lib/media-limits";
 import type { Repository } from "@/server/repository";
@@ -13,7 +14,7 @@ function iso(date = new Date()): string {
 }
 
 export function mediaDir(): string {
-  return path.join(process.cwd(), ".data", "media");
+  return path.join(dataDir(), "media");
 }
 
 export function expireUnconfirmedUploads(data: AppData, now = new Date()): number {

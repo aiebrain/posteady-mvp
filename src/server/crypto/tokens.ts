@@ -2,6 +2,7 @@ import { createCipheriv, createDecipheriv, randomBytes } from "crypto";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "fs";
 import path from "path";
 import { getEnv } from "@/lib/env";
+import { dataDir } from "@/server/data-dir";
 
 const VERSION = 1;
 
@@ -19,7 +20,7 @@ export function getTokenKey(): Buffer {
   const configured = getEnv().TOKEN_ENCRYPTION_KEY;
   if (configured) return decodeKey(configured);
   if (devKeyCache) return devKeyCache;
-  const dir = path.join(process.cwd(), ".data");
+  const dir = dataDir();
   const file = path.join(dir, "dev-token.key");
   if (existsSync(file)) {
     devKeyCache = decodeKey(readFileSync(file, "utf8").trim());

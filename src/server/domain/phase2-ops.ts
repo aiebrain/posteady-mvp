@@ -1,6 +1,7 @@
 import { mkdir, writeFile } from "fs/promises";
 import path from "path";
 import { ApiError } from "@/lib/errors";
+import { dataDir } from "@/server/data-dir";
 import { uid } from "@/lib/ids";
 import { xPostCreditCost } from "@/lib/limits";
 import {
@@ -558,7 +559,7 @@ export async function exportCarousel(repo: Repository, userId: string, carouselI
   const pdf = simplePdf(loaded.slides.map((slide) => slide.canvas.elements.map((element) => element.text).join(" ")));
   files.push({ name: "carousel.pdf", data: pdf });
   const zip = zipStore(files);
-  const dir = path.join(process.cwd(), ".data", "exports");
+  const dir = path.join(dataDir(), "exports");
   await mkdir(dir, { recursive: true });
   const zipName = `${carouselId}.zip`;
   await writeFile(path.join(dir, zipName), zip);
@@ -719,7 +720,7 @@ export async function renderVideo(repo: Repository, userId: string, videoId: str
       const video = data.videos.find((item) => item.id === videoId);
       if (!video) throw new ApiError(404, "NOT_FOUND", "영상을 찾을 수 없습니다.");
       const storageKey = `renders/${video.id}/${variant}-${quote.hash.slice(0, 8)}.mp4`;
-      const dir = path.join(process.cwd(), ".data", "renders");
+      const dir = path.join(dataDir(), "renders");
       await mkdir(dir, { recursive: true });
       await writeFile(path.join(dir, `${video.id}-${variant}.mp4`), rendered.bytes);
       const record = {
