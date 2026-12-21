@@ -7,6 +7,7 @@ import { applyRefund } from "@/server/domain/credits";
 import { FIRST_COMMENT_PLATFORMS } from "@/lib/phase2/rules";
 import { publishSegments } from "@/server/domain/phase2-ops";
 import { recordPublishNotice } from "@/server/notify/mail";
+import { approvalBlocksPublish, dispatchPlanNotification } from "@/server/domain/phase3";
 import { getPublisher, PlatformPublishError, type PublishResult } from "@/server/publish/adapters";
 
 function iso(date = new Date()): string {
@@ -99,6 +100,18 @@ async function processJob(repo: Repository, jobId: string, workerId: string, now
     const account = data.socialAccounts.find((item) => item.id === post.socialAccountId);
     if (!account || account.status !== "connected") {
       failPost(data, post, job, "ACCOUNT_TOKEN_EXPIRED", "계정을 다시 연결해야 발행할 수 있습니다.", now);
+      dispatchPlanNotification(data, {
+        workspaceId: post.workspaceId,
+        userId: post.authorId,
+        kind: "account_disconnected",
+        subject: "계정 연결이 끊겼습니다",
+        body: "계정을 다시 연결해야 발행할 수 있습니다.",
+      }, now);
+      return post.id;
+    }
+    const approvalBlock = approvalBlocksPublish(data, post);
+    if (approvalBlock) {
+      failPost(data, post, job, "APPROVAL_REQUIRED", approvalBlock, now);
       return post.id;
     }
 
@@ -230,6 +243,13 @@ function failPost(data: AppData, post: PostRecord, job: PublishJobRecord, code: 
     body: message,
     now,
   });
+  dispatchPlanNotification(data, {
+    workspaceId: post.workspaceId,
+    userId: post.authorId,
+    kind: "publish_failed",
+    subject: "게시에 실패했습니다",
+    body: message,
+  }, now);
 }
 
 export async function drainPublisher(repo: Repository, options: PublishRunOptions = {}, passes = 2) {

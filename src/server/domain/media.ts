@@ -6,6 +6,7 @@ import { UNCONFIRMED_UPLOAD_TTL_MS, UPLOAD_URL_TTL_MS, validateMediaUpload } fro
 import type { Repository } from "@/server/repository";
 import type { AppData, MediaAssetRecord } from "@/server/repository/types";
 import { requireMembership, requireWriter } from "@/server/domain/access";
+import { assertStorageQuota } from "@/server/domain/phase3";
 
 function iso(date = new Date()): string {
   return date.toISOString();
@@ -55,6 +56,7 @@ export async function createUpload(
   if (problem) throw new ApiError(422, "VALIDATION_ERROR", problem);
   return repo.transaction((data) => {
     requireWriter(data, userId, input.workspaceId);
+    assertStorageQuota(data, input.workspaceId, input.bytes);
     if (input.folderId) {
       const folder = data.mediaFolders.find((item) => item.id === input.folderId && item.workspaceId === input.workspaceId);
       if (!folder) throw new ApiError(422, "VALIDATION_ERROR", "폴더를 찾을 수 없습니다.");

@@ -3,6 +3,7 @@ import { uid } from "@/lib/ids";
 import type { Repository } from "@/server/repository";
 import type { WorkspaceKind, WorkspaceRecord } from "@/server/repository/types";
 import { organizationForUser, requireMembership, requireOrgOwner, requireWriter, workspaceOrThrow } from "@/server/domain/access";
+import { assertWorkspaceQuota } from "@/server/domain/phase3";
 
 function iso(): string {
   return new Date().toISOString();
@@ -35,6 +36,7 @@ export async function createWorkspace(
     const organization = organizationForUser(data, userId);
     if (!organization) throw new ApiError(404, "NOT_FOUND", "조직을 찾을 수 없습니다.");
     requireOrgOwner(data, userId, organization.id);
+    assertWorkspaceQuota(data, organization.id);
     const workspace: WorkspaceRecord = {
       id: uid(),
       organizationId: organization.id,

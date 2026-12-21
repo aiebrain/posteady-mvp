@@ -41,6 +41,7 @@ import { generateExtendedDraft } from "@/server/domain/phase2-content";
 import { renderReelMp4 } from "@/server/media/render-mp4";
 import { getPublisher, PlatformPublishError } from "@/server/publish/adapters";
 import { recordPublishNotice } from "@/server/notify/mail";
+import { assertDownloadAllowed } from "@/server/domain/phase3";
 
 function iso(date = new Date()): string {
   return date.toISOString();
@@ -547,6 +548,9 @@ export async function updateCarouselSlide(
 
 export async function exportCarousel(repo: Repository, userId: string, carouselId: string) {
   const loaded = await getCarousel(repo, userId, carouselId);
+  await repo.transaction((data) => {
+    assertDownloadAllowed(data, loaded.carousel.workspaceId, "carousel", carouselId);
+  });
   const files: { name: string; data: Buffer }[] = loaded.slides.map((slide) => {
     const text = slide.canvas.elements.find((element) => element.type === "text")?.text ?? "";
     return { name: `slide-${slide.position}.svg`, data: Buffer.from(slideSvg(text, loaded.carousel.structure, loaded.carousel.ratio)) };

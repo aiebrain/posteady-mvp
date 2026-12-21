@@ -17,6 +17,14 @@ const PROTECTED = [
   /^\/queue(?:\/|$)/,
   /^\/carousels(?:\/|$)/,
   /^\/videos(?:\/|$)/,
+  /^\/pipelines(?:\/|$)/,
+  /^\/approvals(?:\/|$)/,
+  /^\/inbox(?:\/|$)/,
+  /^\/analytics(?:\/|$)/,
+  /^\/links(?:\/|$)/,
+  /^\/billing(?:\/|$)/,
+  /^\/ops(?:\/|$)/,
+  /^\/members(?:\/|$)/,
 ];
 
 export function middleware(request: NextRequest) {
