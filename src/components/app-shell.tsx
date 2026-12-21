@@ -3,20 +3,25 @@
 import clsx from "clsx";
 import { useEffect } from "react";
 import {
+  Activity,
   CalendarDays,
   Clapperboard,
   Coins,
   Fingerprint,
   GalleryHorizontalEnd,
   ImageIcon,
+  Inbox,
   LayoutDashboard,
   Library,
   Link2,
   PenLine,
   Scale,
   Settings,
+  ShieldCheck,
   Sparkles,
   Timer,
+  Users,
+  Workflow,
 } from "lucide-react";
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
@@ -36,6 +41,14 @@ const NAV = [
   { href: "/personas", label: "페르소나", icon: Fingerprint },
   { href: "/media", label: "미디어", icon: ImageIcon },
   { href: "/accounts", label: "계정 연결", icon: Link2 },
+  { href: "/pipelines", label: "파이프라인", icon: Workflow },
+  { href: "/approvals", label: "승인", icon: ShieldCheck },
+  { href: "/inbox", label: "인박스", icon: Inbox },
+  { href: "/analytics", label: "분석", icon: Activity },
+  { href: "/links", label: "링크 페이지", icon: Link2 },
+  { href: "/members", label: "멤버", icon: Users },
+  { href: "/billing", label: "결제", icon: Coins },
+  { href: "/ops", label: "운영", icon: Activity },
   { href: "/credits", label: "크레딧", icon: Coins },
   { href: "/settings", label: "설정", icon: Settings },
 ];

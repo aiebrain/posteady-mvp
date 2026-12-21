@@ -9,6 +9,7 @@ import { requireMembership, requireWriter, workspaceOrThrow } from "@/server/dom
 import { applyCharge, applyRefund } from "@/server/domain/credits";
 import { drainPublisher } from "@/server/publish/worker";
 import { attachThread } from "@/server/domain/phase2-ops";
+import { ensureApprovalRequest, noteScheduleOnlyChange } from "@/server/domain/phase3";
 import { FIRST_COMMENT_PLATFORMS, THREAD_PLATFORMS } from "@/lib/phase2/rules";
 
 function iso(date = new Date()): string {
@@ -275,6 +276,7 @@ function buildPost(
     post.firstCommentStatus = "planned";
   }
   data.posts.push(post);
+  if (!args.input.asTemplate && args.input.publish.mode !== "draft") ensureApprovalRequest(data, post, args.userId, args.now);
   const threadBodies = [text, ...(args.input.threadSegments ?? [])].map((item) => item.trim()).filter(Boolean);
   if (threadBodies.length > 1 && THREAD_PLATFORMS.has(args.account.platform)) {
     attachThread(data, post, threadBodies, args.input.via ?? "composer");
@@ -330,6 +332,7 @@ export async function reschedulePost(repo: Repository, userId: string, postId: s
     }
     post.scheduledAt = when;
     post.updatedAt = iso(now);
+    noteScheduleOnlyChange(data, post);
     return toPublicPost(post);
   });
 }

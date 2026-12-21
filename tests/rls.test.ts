@@ -6,7 +6,7 @@ import { PGlite } from "@electric-sql/pglite";
 const root = path.resolve(__dirname, "..");
 
 async function migrate(db: PGlite) {
-  for (const file of ["0001_phase1_schema.sql", "0002_rls.sql", "0003_credit_functions.sql", "0004_phase2.sql"]) {
+  for (const file of ["0001_phase1_schema.sql", "0002_rls.sql", "0003_credit_functions.sql", "0004_phase2.sql", "0005_phase3.sql"]) {
     const sql = readFileSync(path.join(root, "supabase/migrations", file), "utf8");
     await db.exec(sql);
   }
@@ -126,5 +126,34 @@ describe("postgres row level security", () => {
       insert into idea_sources (workspace_id, source_type, url, title)
       values ('${wsB}', 'rss', 'https://evil.example/feed', '침투')
     `))).rejects.toThrow();
+  });
+
+  it("isolates phase 3 rows and hides client billing, member lists, and key hashes", async () => {
+    const db = new PGlite();
+    await migrate(db);
+    await seed(db);
+    const client = "99999999-9999-4999-8999-999999999999";
+    await db.exec(`
+      insert into auth.users (id, email) values ('${client}', 'client@example.com');
+      insert into workspace_members (workspace_id, user_id, role) values ('${wsA}', '${client}', 'client');
+      insert into pipelines (organization_id, workspace_id, name, collect_interval_hours) values
+        ('${orgA}', '${wsA}', 'A 파이프라인', 24),
+        ('${orgB}', '${wsB}', 'B 파이프라인', 24);
+      insert into subscriptions (organization_id, plan_code, status) values ('${orgA}', 'pro', 'active');
+      insert into api_keys (workspace_id, owner_user_id, name, prefix, key_hash) values
+        ('${wsA}', '${userA}', '키', 'pk_demo', 'hash-secret');
+      insert into conversations (social_account_id, platform_thread_id, participant_handle) values
+        ('${accountA}', 'dm-a', 'hidden');
+      update social_accounts set dm_visibility = 'hidden' where id = '${accountA}';
+    `);
+    const pipelines = await asUser(db, userA, async () => db.query<{ name: string }>("select name from pipelines order by name"));
+    expect(pipelines.rows.map((row) => row.name)).toEqual(["A 파이프라인"]);
+    const membersAsClient = await asUser(db, client, async () => db.query<{ user_id: string }>(`select user_id from workspace_members where workspace_id = '${wsA}'`));
+    expect(membersAsClient.rows.map((row) => row.user_id)).toEqual([client]);
+    const billing = await asUser(db, client, async () => db.query("select plan_code from subscriptions"));
+    expect(billing.rows).toHaveLength(0);
+    const hiddenDm = await asUser(db, userA, async () => db.query("select id from conversations"));
+    expect(hiddenDm.rows).toHaveLength(0);
+    await expect(asUser(db, userA, async () => db.query("select key_hash from api_keys"))).rejects.toThrow();
   });
 });

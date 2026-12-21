@@ -5,6 +5,7 @@ import { isPlatform, type Platform } from "@/lib/platforms";
 import type { Repository } from "@/server/repository";
 import type { AppData, SocialAccountRecord } from "@/server/repository/types";
 import { requireMembership, requireWriter } from "@/server/domain/access";
+import { assertAccountQuota } from "@/server/domain/phase3";
 import { getEnv } from "@/lib/env";
 import { encryptTokenB64 } from "@/server/crypto/tokens";
 import { getOAuthAdapter } from "@/server/oauth/adapters";
@@ -110,6 +111,7 @@ export async function completeConnection(
       );
     }
 
+    assertAccountQuota(data, state.workspaceId);
     const account: SocialAccountRecord = {
       id: uid(),
       workspaceId: state.workspaceId,

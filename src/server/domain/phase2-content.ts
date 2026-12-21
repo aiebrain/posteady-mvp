@@ -1,4 +1,5 @@
 import { ApiError } from "@/lib/errors";
+import { applyLocalization } from "@/lib/phase3/rules";
 import { uid } from "@/lib/ids";
 import {
   applyLearnedEdits,
@@ -644,6 +645,7 @@ export async function generateExtendedDraft(
       products,
       rules: effectiveBrandRules(data, input.workspaceId, input.accountGroupId),
       tone: data.localizations.find((item) => item.workspaceId === input.workspaceId && item.language === languages[0])?.toneGuideline ?? "",
+      locales: data.localizations.filter((item) => item.workspaceId === input.workspaceId),
     };
   });
   try {
@@ -668,6 +670,10 @@ export async function generateExtendedDraft(
         if (prepared.products.length) {
           body = `${body}\n제품: ${prepared.products.map((product) => product.name).join(", ")}`;
         }
+        const locale =
+          prepared.locales.find((item) => item.language === language && item.accountGroupId === (input.accountGroupId ?? null)) ??
+          prepared.locales.find((item) => item.language === language && !item.accountGroupId);
+        body = applyLocalization(body, locale);
         if (detectAffiliate(input.source) || detectAffiliate(body)) {
           body = ensureAffiliateDisclosure(`${body}\n${input.source}`, prepared.persona?.affiliateMode ?? "standard");
         }
