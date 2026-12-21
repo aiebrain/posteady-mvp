@@ -3,6 +3,7 @@ import { uid } from "@/lib/ids";
 import { transition } from "@/lib/publish-state";
 import type { Repository } from "@/server/repository";
 import type { AppData, PostRecord, PublishJobRecord } from "@/server/repository/types";
+import { authorizeWorkspace, requireWriter } from "@/server/domain/access";
 import { applyRefund } from "@/server/domain/credits";
 import { FIRST_COMMENT_PLATFORMS } from "@/lib/phase2/rules";
 import { publishSegments } from "@/server/domain/phase2-ops";
@@ -18,6 +19,8 @@ export interface PublishRunOptions {
   now?: Date;
   workspaceId?: string;
   workerId?: string;
+  /** When set, the worker refuses to mutate unless this user can publish `workspaceId`. */
+  actorUserId?: string;
 }
 
 function inScope(post: PostRecord, workspaceId?: string): boolean {
@@ -30,6 +33,12 @@ export async function runPublisher(repo: Repository, options: PublishRunOptions 
   const processed: string[] = [];
 
   await repo.transaction((data) => {
+    if (options.actorUserId) {
+      if (!options.workspaceId) {
+        throw new ApiError(403, "INSUFFICIENT_PERMISSION", "이 워크스페이스에 접근할 수 없습니다.");
+      }
+      requireWriter(data, options.actorUserId, options.workspaceId);
+    }
     for (const post of data.posts) {
       if (!inScope(post, options.workspaceId)) continue;
       if (post.status !== "scheduled" || !post.scheduledAt) continue;
@@ -250,6 +259,12 @@ function failPost(data: AppData, post: PostRecord, job: PublishJobRecord, code: 
     subject: "게시에 실패했습니다",
     body: message,
   }, now);
+}
+
+/** Session-scoped publish trigger. Authorization runs before any job or post mutation. */
+export async function publishWorkspaceNow(repo: Repository, userId: string, workspaceId: string, passes = 3) {
+  await authorizeWorkspace(repo, userId, workspaceId, "publish");
+  return drainPublisher(repo, { workspaceId, actorUserId: userId }, passes);
 }
 
 export async function drainPublisher(repo: Repository, options: PublishRunOptions = {}, passes = 2) {

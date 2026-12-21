@@ -58,3 +58,21 @@ export async function withWorkspace<T>(
     return fn(data);
   });
 }
+
+export type WorkspaceAction = "read" | "publish";
+
+/**
+ * Server-side workspace gate. `publish` requires a non-client member with `post.schedule`.
+ * Missing and foreign workspace ids both return 403 so callers cannot probe ids.
+ */
+export async function authorizeWorkspace(
+  repo: Repository,
+  userId: string,
+  workspaceId: string,
+  action: WorkspaceAction,
+): Promise<WorkspaceMemberRecord> {
+  if (!userId) throw new ApiError(401, "UNAUTHENTICATED", "로그인이 필요합니다.");
+  const id = workspaceId.trim();
+  if (!id) throw new ApiError(403, "INSUFFICIENT_PERMISSION", "이 워크스페이스에 접근할 수 없습니다.");
+  return repo.transaction((data) => (action === "publish" ? requireWriter(data, userId, id) : requireMembership(data, userId, id)));
+}

@@ -176,7 +176,7 @@ export async function createPosts(repo: Repository, userId: string, input: Creat
   );
 
   if (input.publish.mode === "now" && !input.asTemplate) {
-    await drainPublisher(repo, { now, workspaceId: input.workspaceId }, 3);
+    await drainPublisher(repo, { now, workspaceId: input.workspaceId, actorUserId: userId }, 3);
   }
 
   const posts = await repo.transaction((data) =>
