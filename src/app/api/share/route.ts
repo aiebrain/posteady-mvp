@@ -8,6 +8,7 @@ export async function POST(req: NextRequest) {
     const ctx = await requireUser(req);
     const form = await req.formData();
     const file = form.get("media");
+    const body = file instanceof File ? Buffer.from(await file.arrayBuffer()) : null;
     const result = await saveShare(getRepository(), ctx.user.id, {
       workspaceId: ctx.workspace.id,
       intent: String(form.get("intent") || req.nextUrl.searchParams.get("intent") || ""),
@@ -16,7 +17,8 @@ export async function POST(req: NextRequest) {
       url: String(form.get("url") || ""),
       fileName: file instanceof File ? file.name : null,
       mimeType: file instanceof File ? file.type : null,
-      bytes: file instanceof File ? file.size : null,
+      bytes: body ? body.length : null,
+      body,
     });
     return json(result, 201);
   } catch (error) {

@@ -13,9 +13,17 @@ function LoginForm() {
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [name, setName] = useState("");
-  const [error, setError] = useState(params.get("error") === "demo" ? "Supabase가 없어 데모 로그인을 사용합니다." : "");
+  const [signupCode, setSignupCode] = useState(params.get("invite") ?? "");
+  const [error, setError] = useState(
+    params.get("error") === "demo"
+      ? "Supabase가 없어 데모 로그인을 사용합니다."
+      : params.get("error") === "signup"
+        ? "가입이 제한되어 있습니다. 초대 토큰, 가입 코드, 또는 허용된 이메일이 필요합니다."
+        : "",
+  );
   const [pending, setPending] = useState(false);
   const demo = isDemoAuth();
+  const openSignup = demo && process.env.NODE_ENV !== "production";
 
   async function submit(provider: "email" | "google" | "apple") {
     setPending(true);
@@ -34,6 +42,7 @@ function LoginForm() {
           email,
           password,
           name,
+          signupCode,
           mode: mode === "signup" ? "signup" : "login",
         }),
       });
@@ -70,7 +79,9 @@ function LoginForm() {
         </div>
         {demo ? (
           <p className="rounded-2xl bg-[#f7f1e2] px-3 py-2 text-sm leading-relaxed">
-            데모 모드입니다. Supabase 키가 없어도 이메일, Google, Apple 가입 흐름을 이 기기에서 바로 시험할 수 있습니다.
+            {openSignup
+              ? "로컬 데모입니다. Supabase 키가 없어도 이메일, Google, Apple 가입을 이 기기에서 시험할 수 있습니다."
+              : "데모 데이터로 동작하지만 새 가입은 제한되어 있습니다. 허용된 이메일, 가입 코드, 또는 워크스페이스 초대 토큰이 필요합니다."}
           </p>
         ) : null}
         {mode === "signup" ? (
@@ -87,6 +98,18 @@ function LoginForm() {
           비밀번호
           <TextInput className="mt-1" type="password" minLength={8} required={demo || true} value={password} onChange={(event) => setPassword(event.target.value)} placeholder="8자 이상" />
         </label>
+        {mode === "signup" ? (
+          <label className="block text-sm">
+            가입 코드 또는 초대 토큰
+            <TextInput
+              className="mt-1"
+              value={signupCode}
+              onChange={(event) => setSignupCode(event.target.value)}
+              placeholder={openSignup ? "로컬 데모에서는 비워 둘 수 있습니다" : "초대 토큰 또는 가입 코드"}
+              required={!openSignup}
+            />
+          </label>
+        ) : null}
         {error ? <p className="text-sm text-[#9f2d20]">{error}</p> : null}
         <Button type="submit" disabled={pending} className="w-full">{mode === "signup" ? "이메일로 가입" : "이메일로 로그인"}</Button>
         <div className="grid grid-cols-2 gap-2">

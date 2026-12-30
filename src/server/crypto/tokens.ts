@@ -1,5 +1,9 @@
 import { createCipheriv, createDecipheriv, randomBytes } from "crypto";
+import { ApiError, isApiError } from "@/lib/errors";
 import { getEnv } from "@/lib/env";
+
+const DECRYPT_MESSAGE =
+  "저장된 연결 토큰을 복호화할 수 없습니다. 암호화 키는 환경 변수에만 두고, 데모 키는 이 프로세스 메모리에만 있습니다. 서버를 다시 시작한 뒤에는 계정을 다시 연결해 주세요.";
 
 const VERSION = 1;
 
@@ -20,18 +24,6 @@ export function getTokenKey(): Buffer {
   return devKeyCache;
 }
 
-/** Restores the demo key loaded from the database. Ignored when TOKEN_ENCRYPTION_KEY is set. */
-export function rememberDevTokenKey(encoded: string): void {
-  if (getEnv().TOKEN_ENCRYPTION_KEY) return;
-  devKeyCache = decodeKey(encoded);
-}
-
-/** Demo key to persist. Empty when a configured key is in the environment. */
-export function exportDevTokenKey(): string | null {
-  if (getEnv().TOKEN_ENCRYPTION_KEY || !devKeyCache) return null;
-  return devKeyCache.toString("base64");
-}
-
 export function resetDevTokenKeyCache(): void {
   devKeyCache = null;
 }
@@ -47,13 +39,20 @@ export function encryptToken(plaintext: string, key: Buffer = getTokenKey()): Bu
 }
 
 export function decryptToken(blob: Buffer, key: Buffer = getTokenKey()): string {
-  if (blob.length < 1 + 12 + 16) throw new Error("토큰 암호문이 손상되었습니다.");
-  const iv = blob.subarray(1, 13);
-  const tag = blob.subarray(13, 29);
-  const ciphertext = blob.subarray(29);
-  const decipher = createDecipheriv("aes-256-gcm", key, iv);
-  decipher.setAuthTag(tag);
-  return Buffer.concat([decipher.update(ciphertext), decipher.final()]).toString("utf8");
+  try {
+    if (blob.length < 1 + 12 + 16 || key.length !== 32) {
+      throw new ApiError(409, "ACCOUNT_TOKEN_EXPIRED", DECRYPT_MESSAGE);
+    }
+    const iv = blob.subarray(1, 13);
+    const tag = blob.subarray(13, 29);
+    const ciphertext = blob.subarray(29);
+    const decipher = createDecipheriv("aes-256-gcm", key, iv);
+    decipher.setAuthTag(tag);
+    return Buffer.concat([decipher.update(ciphertext), decipher.final()]).toString("utf8");
+  } catch (error) {
+    if (isApiError(error)) throw error;
+    throw new ApiError(409, "ACCOUNT_TOKEN_EXPIRED", DECRYPT_MESSAGE);
+  }
 }
 
 export function encryptTokenB64(plaintext: string, key?: Buffer): string {

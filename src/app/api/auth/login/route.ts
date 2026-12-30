@@ -7,13 +7,14 @@ import type { AuthProvider } from "@/server/repository/types";
 
 export async function POST(req: NextRequest) {
   try {
-    const body = await readJson<{ provider?: AuthProvider; email?: string; password?: string; name?: string }>(req);
+    const body = await readJson<{ provider?: AuthProvider; email?: string; password?: string; name?: string; signupCode?: string }>(req);
     if (!body.email) throw new ApiError(422, "VALIDATION_ERROR", "이메일이 필요합니다.");
     const result = await loginOrSignup(getRepository(), {
       provider: body.provider ?? "email",
       email: body.email,
       password: body.password,
       name: body.name,
+      signupCode: body.signupCode,
     });
     return withSession(
       {

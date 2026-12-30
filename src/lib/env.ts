@@ -11,6 +11,8 @@ const serverSchema = z.object({
   NEXT_PUBLIC_SUPABASE_ANON_KEY: z.string().optional().default(""),
   SUPABASE_SERVICE_ROLE_KEY: z.string().optional().default(""),
   TOKEN_ENCRYPTION_KEY: z.string().optional().default(""),
+  ALLOWED_SIGNUP_EMAILS: z.string().optional().default(""),
+  SIGNUP_INVITE_CODE: z.string().optional().default(""),
   CRON_SECRET: z.string().optional().default(""),
   OPENAI_API_KEY: z.string().optional().default(""),
   OPENROUTER_API_KEY: z.string().optional().default(""),

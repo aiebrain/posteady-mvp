@@ -193,6 +193,22 @@ function requireManager(data: AppData, userId: string, workspaceId: string) {
   return member;
 }
 
+const WORKSPACE_ROLES: readonly WsRole[] = ["owner", "admin", "member", "client"];
+
+function assertWorkspaceRole(role: string): asserts role is WsRole {
+  if (!WORKSPACE_ROLES.includes(role as WsRole)) {
+    throw new ApiError(422, "VALIDATION_ERROR", "지원하지 않는 역할입니다.");
+  }
+}
+
+function requireWorkspaceAccount(data: AppData, workspaceId: string, socialAccountId: string) {
+  const account = data.socialAccounts.find((item) => item.id === socialAccountId && item.workspaceId === workspaceId);
+  if (!account) {
+    throw new ApiError(403, "INSUFFICIENT_PERMISSION", "다른 워크스페이스의 소셜 계정은 사용할 수 없습니다.");
+  }
+  return account;
+}
+
 export async function getBilling(repo: Repository, userId: string, workspaceId: string, now = new Date()) {
   return repo.transaction((data) => {
     const member = requireMembership(data, userId, workspaceId);
@@ -407,9 +423,12 @@ export async function inviteMember(
 ) {
   const email = input.email.trim().toLowerCase();
   if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) throw new ApiError(422, "VALIDATION_ERROR", "이메일 형식이 올바르지 않습니다.");
-  if (input.role === "owner") throw new ApiError(422, "VALIDATION_ERROR", "소유자 역할은 초대할 수 없습니다.");
+  assertWorkspaceRole(input.role);
   return repo.transaction((data) => {
-    requireManager(data, userId, input.workspaceId);
+    const actor = requireManager(data, userId, input.workspaceId);
+    if (input.role === "owner" && actor.role !== "owner") {
+      throw new ApiError(403, "INSUFFICIENT_PERMISSION", "소유자 역할은 워크스페이스 소유자만 초대할 수 있습니다.");
+    }
     const snapshot = guardFeature(data, input.workspaceId, "roles", now);
     assertWithinLimit("users", countQuota(data, snapshot.subscription?.organizationId ?? orgIdOf(data, input.workspaceId), "users"), 1, snapshot.limits.users);
     const existingUser = data.users.find((user) => user.email === email);
@@ -447,12 +466,15 @@ export async function updateMember(
   targetUserId: string,
   input: { role?: WsRole; permissions?: Record<string, boolean> },
 ) {
+  if (input.role) assertWorkspaceRole(input.role);
   return repo.transaction((data) => {
-    requireManager(data, userId, workspaceId);
+    const actor = requireManager(data, userId, workspaceId);
     guardFeature(data, workspaceId, "roles");
     const target = data.workspaceMembers.find((item) => item.workspaceId === workspaceId && item.userId === targetUserId);
     if (!target) throw new ApiError(404, "NOT_FOUND", "멤버를 찾을 수 없습니다.");
-    if (target.role === "owner") throw new ApiError(403, "INSUFFICIENT_PERMISSION", "소유자 역할은 바꿀 수 없습니다.");
+    if (actor.role !== "owner" && (target.role === "owner" || input.role === "owner")) {
+      throw new ApiError(403, "INSUFFICIENT_PERMISSION", "소유자 역할은 워크스페이스 소유자만 부여하거나 바꿀 수 있습니다.");
+    }
     if (input.role) {
       target.role = input.role;
       target.permissions = { ...defaultPermissions(input.role), ...target.permissions, ...(input.permissions ?? {}) };
@@ -462,6 +484,10 @@ export async function updateMember(
     if (target.role === "client") {
       target.permissions["billing.view"] = false;
       target.permissions["members.view"] = false;
+    }
+    const owners = data.workspaceMembers.filter((item) => item.workspaceId === workspaceId && item.role === "owner");
+    if (owners.length === 0) {
+      throw new ApiError(409, "CONFLICT", "워크스페이스에는 소유자가 한 명 이상 있어야 합니다.");
     }
     return target;
   });
@@ -795,6 +821,7 @@ export async function createPipeline(
         limit: minCollectIntervalHours(snapshot.plan),
       });
     }
+    if (input.socialAccountId) requireWorkspaceAccount(data, input.workspaceId, input.socialAccountId);
     const pipeline = {
       id: uid(),
       organizationId: orgIdOf(data, input.workspaceId),
@@ -1059,6 +1086,7 @@ export async function createAutomation(
   return repo.transaction((data) => {
     requireWriter(data, userId, input.workspaceId);
     guardFeature(data, input.workspaceId, "comment_automation");
+    requireWorkspaceAccount(data, input.workspaceId, input.socialAccountId);
     if (input.actions.some((action) => action.type === "email_resource")) guardFeature(data, input.workspaceId, "email_resource");
     const automation = {
       id: uid(),
@@ -1086,6 +1114,7 @@ export async function runAutomation(
     const automation = data.commentAutomations.find((item) => item.id === automationId);
     if (!automation || !automation.enabled) throw new ApiError(404, "NOT_FOUND", "자동화를 찾을 수 없습니다.");
     requireWriter(data, userId, automation.workspaceId);
+    requireWorkspaceAccount(data, automation.workspaceId, automation.socialAccountId);
     const existing = data.automationRuns.find((item) => item.automationId === automationId && item.triggerPlatformId === trigger.platformId);
     if (existing) return { duplicate: true, run: existing };
     if (!keywordMatches(automation.keywordMode, automation.keywords, trigger.text)) {
@@ -1114,7 +1143,9 @@ export async function runAutomation(
         });
       }
       if (action.type === "hide") {
-        const comment = data.comments.find((item) => item.platformCommentId === trigger.platformId);
+        const comment = data.comments.find(
+          (item) => item.platformCommentId === trigger.platformId && item.socialAccountId === automation.socialAccountId,
+        );
         if (comment) comment.isHidden = true;
       }
     }
@@ -1159,6 +1190,7 @@ export async function collectAnalytics(repo: Repository, userId: string, workspa
       return { sample: true, stored: 0 };
     }
     for (const row of rows) {
+      requireWorkspaceAccount(data, workspaceId, row.socialAccountId);
       const existing = data.analyticsDaily.find((item) => item.socialAccountId === row.socialAccountId && item.day === row.day);
       const next = {
         socialAccountId: row.socialAccountId,

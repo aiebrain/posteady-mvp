@@ -1,7 +1,7 @@
-import path from "path";
 import { ApiError } from "@/lib/errors";
 import { deleteBlob, getBlob, putBlob } from "@/server/blobs";
 import { uid } from "@/lib/ids";
+import { assertSafeStorageKey, safeFileName, validateMediaBytes } from "@/lib/media-bytes";
 import { UNCONFIRMED_UPLOAD_TTL_MS, UPLOAD_URL_TTL_MS, validateMediaUpload } from "@/lib/media-limits";
 import type { Repository } from "@/server/repository";
 import type { AppData, MediaAssetRecord } from "@/server/repository/types";
@@ -63,7 +63,7 @@ export async function createUpload(
       workspaceId: input.workspaceId,
       folderId: input.folderId ?? null,
       storageKey: "",
-      fileName: input.fileName.trim() || "file",
+      fileName: safeFileName(input.fileName),
       mimeType: input.mimeType.toLowerCase(),
       bytes: input.bytes,
       width: null,
@@ -77,7 +77,7 @@ export async function createUpload(
       createdAt: iso(now),
       updatedAt: iso(now),
     };
-    asset.storageKey = path.join(asset.workspaceId, asset.id);
+    asset.storageKey = assertSafeStorageKey(`${asset.workspaceId}/${asset.id}`);
     data.mediaAssets.push(asset);
     return {
       upload: toPublicMedia(asset),
@@ -98,8 +98,9 @@ export async function writeUpload(repo: Repository, userId: string, assetId: str
     if (!found.uploadUrlExpiresAt || new Date(found.uploadUrlExpiresAt).getTime() < Date.now()) {
       throw new ApiError(422, "VALIDATION_ERROR", "업로드 URL이 만료되었습니다. 다시 발급해 주세요.");
     }
-    const problem = validateMediaUpload(found.mimeType, bytes.length);
-    if (problem) throw new ApiError(422, "VALIDATION_ERROR", problem);
+    const checked = validateMediaBytes(found.mimeType, bytes);
+    found.mimeType = checked.mimeType;
+    found.durationSec = checked.durationSec;
     found.bytes = bytes.length;
     found.uploadStatus = "uploaded";
     found.updatedAt = iso();

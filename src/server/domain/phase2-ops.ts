@@ -1,4 +1,6 @@
 import { ApiError } from "@/lib/errors";
+import { assertSafeStorageKey, safeFileName, validateMediaBytes } from "@/lib/media-bytes";
+import { validateMediaUpload } from "@/lib/media-limits";
 import { putBlob } from "@/server/blobs";
 import { uid } from "@/lib/ids";
 import { xPostCreditCost } from "@/lib/limits";
@@ -689,13 +691,17 @@ export async function updateVideoTimeline(
 }
 
 export async function renderVideo(repo: Repository, userId: string, videoId: string, variant = "mp4") {
+  if (!/^[a-z0-9_-]{1,24}$/i.test(variant)) {
+    throw new ApiError(422, "VALIDATION_ERROR", "렌더 형식이 올바르지 않습니다.");
+  }
+  const safeVariant = variant.toLowerCase();
   const quote = await repo.transaction((data) => {
     const video = data.videos.find((item) => item.id === videoId);
     if (!video) throw new ApiError(404, "NOT_FOUND", "영상을 찾을 수 없습니다.");
     requireWriter(data, userId, video.workspaceId);
     const hash = videoContentHash(videoPayload(video));
     video.contentHash = hash;
-    const previous = data.videoRenders.find((render) => render.videoId === video.id && render.variant === variant && render.status === "ready");
+    const previous = data.videoRenders.find((render) => render.videoId === video.id && render.variant === safeVariant && render.status === "ready");
     const cost = renderCreditCost(video.durationSec, previous?.contentHash ?? null, hash);
     const workspace = workspaceOrThrow(data, video.workspaceId);
     const ledgerIds = cost
@@ -715,12 +721,12 @@ export async function renderVideo(repo: Repository, userId: string, videoId: str
     const saved = await repo.transaction(async (data) => {
       const video = data.videos.find((item) => item.id === videoId);
       if (!video) throw new ApiError(404, "NOT_FOUND", "영상을 찾을 수 없습니다.");
-      const storageKey = `renders/${video.id}/${variant}-${quote.hash.slice(0, 8)}.mp4`;
+      const storageKey = assertSafeStorageKey(`renders/${video.id}/${safeVariant}-${quote.hash.slice(0, 8)}.mp4`);
       await putBlob(storageKey, rendered.bytes);
       const record = {
         id: uid(),
         videoId: video.id,
-        variant,
+        variant: safeVariant,
         contentHash: quote.hash,
         storageKey,
         bytes: rendered.bytes.length,
@@ -823,23 +829,47 @@ export async function renderClip(repo: Repository, userId: string, clipId: strin
 export async function saveShare(
   repo: Repository,
   userId: string,
-  input: { workspaceId: string; intent?: string | null; title?: string | null; text?: string | null; url?: string | null; fileName?: string | null; mimeType?: string | null; bytes?: number | null },
+  input: {
+    workspaceId: string;
+    intent?: string | null;
+    title?: string | null;
+    text?: string | null;
+    url?: string | null;
+    fileName?: string | null;
+    mimeType?: string | null;
+    bytes?: number | null;
+    body?: Buffer | null;
+  },
 ) {
   const destination = resolveShareTarget(input);
   if (destination === "media") {
-    return repo.transaction((data) => {
+    const declared = input.mimeType || "";
+    let mimeType = declared.toLowerCase();
+    let size = input.bytes ?? 0;
+    let durationSec: number | null = null;
+    if (input.body && input.body.length > 0) {
+      const checked = validateMediaBytes(declared || "application/octet-stream", input.body);
+      mimeType = checked.mimeType;
+      size = input.body.length;
+      durationSec = checked.durationSec;
+    } else {
+      const problem = validateMediaUpload(declared, size);
+      if (problem) throw new ApiError(422, "VALIDATION_ERROR", problem);
+    }
+    const fileName = safeFileName(input.fileName || "공유 파일");
+    const asset = await repo.transaction((data) => {
       requireWriter(data, userId, input.workspaceId);
-      const asset = {
+      const record = {
         id: uid(),
         workspaceId: input.workspaceId,
         folderId: null,
-        storageKey: `share/${uid()}`,
-        fileName: input.fileName || "공유 파일",
-        mimeType: input.mimeType || "application/octet-stream",
-        bytes: input.bytes || 1,
+        storageKey: assertSafeStorageKey(`share/${uid()}`),
+        fileName,
+        mimeType,
+        bytes: size,
         width: null,
         height: null,
-        durationSec: null,
+        durationSec,
         origin: "share" as const,
         uploadStatus: "confirmed" as const,
         uploadUrlExpiresAt: null,
@@ -848,9 +878,11 @@ export async function saveShare(
         createdAt: iso(),
         updatedAt: iso(),
       };
-      data.mediaAssets.push(asset);
-      return { destination, id: asset.id, creditsCharged: 0 };
+      data.mediaAssets.push(record);
+      return record;
     });
+    if (input.body && input.body.length > 0) await putBlob(asset.storageKey, input.body);
+    return { destination, id: asset.id, creditsCharged: 0 };
   }
   if (destination === "idea") {
     return repo.transaction((data) => {
